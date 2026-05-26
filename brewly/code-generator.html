@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Brewly — License Code Generator (Owner only)</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: -apple-system, system-ui, Segoe UI, Roboto, sans-serif; max-width: 640px; margin: 32px auto; padding: 0 16px; }
+  h1 { margin: 0 0 4px; }
+  .muted { color: #777; font-size: 14px; }
+  .card { border: 1px solid #ddd; border-radius: 12px; padding: 20px; margin-top: 16px; }
+  label { display:block; font-size: 13px; margin-top: 12px; font-weight: 600; }
+  input, select, button { font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid #ccc; width: 100%; box-sizing: border-box; margin-top: 4px; }
+  button { background:#7a4a2a; color:#fff; border:0; cursor:pointer; margin-top: 16px; font-weight: 600; }
+  button:hover { background:#5e371f; }
+  .row { display:grid; grid-template-columns: 1fr 1fr; gap:10px; }
+  .code { background:#f3efe9; padding:14px; border-radius:8px; font-size:20px; font-family: ui-monospace, Menlo, monospace; text-align:center; margin-top: 12px; word-break: break-all; }
+  .ok { color: #137333; font-size: 13px; margin-top: 8px; }
+  .err { color: #a50e0e; font-size: 13px; margin-top: 8px; }
+  @media (prefers-color-scheme: dark) {
+    body { background:#1a1410; color:#eee; }
+    .card { border-color:#333; }
+    input { background:#221a16; color:#eee; border-color:#444; }
+    .code { background:#221a16; }
+  }
+</style>
+</head>
+<body>
+  <h1>Brewly License Code Generator</h1>
+  <p class="muted">Owner-only tool. Works fully offline. Keep this file (and your secret) private.</p>
+
+  <div class="card">
+    <label for="secret">License secret</label>
+    <input id="secret" type="password" placeholder="Same value as VITE_LICENSE_SECRET in your app's .env" />
+    <p class="muted" style="margin-top:6px">This is remembered in this browser only.</p>
+
+    <label for="plan">Subscription</label>
+    <select id="plan">
+      <option value="month">1 month</option>
+      <option value="year" selected>1 year</option>
+    </select>
+
+    <button id="gen">Generate license code</button>
+
+    <div id="result"></div>
+  </div>
+
+  <p class="muted" style="margin-top:16px">
+    Tip: paste this code into the customer's email. They enter it on the Brewly signup screen.
+  </p>
+
+<script type="module">
+const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const EPOCH = Date.UTC(2025, 0, 1);
+const PLAN_DAYS = { M: 31, Y: 365 };
+
+function group(code) { return code.match(/.{1,4}/g).join("-"); }
+
+function encodeBase32(num, length) {
+  let out = "";
+  for (let i = 0; i < length; i++) {
+    out = ALPHABET[num & 31] + out;
+    num = Math.floor(num / 32);
+  }
+  return out;
+}
+
+function simpleHash(input) {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function signature(secret, plan, expiry, random) {
+  const one = simpleHash(`${secret}|${plan}|${expiry}|${random}|brewly`);
+  const two = simpleHash(`${random}|${expiry}|${plan}|${secret}|license`);
+  return encodeBase32((one ^ two) >>> 0, 6).slice(-6);
+}
+
+function generate(secret, planName) {
+  const plan = planName === "month" ? "M" : "Y";
+  const days = PLAN_DAYS[plan];
+  const expiryDay = Math.floor((Date.now() + days * 86400000 - EPOCH) / 86400000);
+  if (expiryDay < 0 || expiryDay > 0xffff) throw new Error("Duration out of range");
+  const expiry = encodeBase32(expiryDay, 4);
+  const random = encodeBase32(Math.floor(Math.random() * 33554432), 5);
+  const sig = signature(secret, plan, expiry, random);
+  return { code: group(`${plan}${expiry}${random}${sig}`), expiresAt: new Date(EPOCH + expiryDay * 86400000), days };
+}
+
+const $ = (id) => document.getElementById(id);
+const savedSecret = localStorage.getItem("brewlyLicenseSecret");
+if (savedSecret) $("secret").value = savedSecret;
+
+$("gen").onclick = async () => {
+  const secret = $("secret").value.trim();
+  const plan = $("plan").value;
+  const result = $("result");
+  result.innerHTML = "";
+  if (!secret) { result.innerHTML = '<p class="err">Enter your license secret first.</p>'; return; }
+  try {
+    localStorage.setItem("brewlyLicenseSecret", secret);
+    const { code, expiresAt, days } = generate(secret, plan);
+    result.innerHTML = `
+      <div class="code">${code}</div>
+      <p class="ok">${plan === "month" ? "1 month" : "1 year"} code — expires ${expiresAt.toLocaleDateString()} (${days} days)</p>
+      <div class="row"><button id="copy" style="margin-top:8px">Copy code</button><button id="email" style="margin-top:8px">Copy email text</button></div>`;
+    $("copy").onclick = () => { navigator.clipboard.writeText(code); $("copy").textContent = "Copied!"; };
+    $("email").onclick = () => {
+      navigator.clipboard.writeText(`Your Brewly ${plan === "month" ? "1 month" : "1 year"} license code is: ${code}\n\nIt expires on ${expiresAt.toLocaleDateString()}.`);
+      $("email").textContent = "Copied!";
+    };
+  } catch (e) {
+    result.innerHTML = `<p class="err">${e.message}</p>`;
+  }
+};
+</script>
+</body>
+</html>
